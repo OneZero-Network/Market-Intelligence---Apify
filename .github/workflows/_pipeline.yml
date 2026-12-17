@@ -1,6 +1,4 @@
-# Reusable pipeline: restore durable DB -> run command -> ALWAYS persist -> publish reports -> notify on failure.
-# NOTE: action refs are pinned to exact release tags. Before production, replace each with the full commit SHA
-# (see docs/DESIGN.md "Known limitations") - SHAs could not be verified offline when this was authored.
+# Reusable pipeline: restore -> execute -> persist verified success / resumable partial -> artifact.
 name: _pipeline
 on:
   workflow_call:
@@ -12,7 +10,7 @@ on:
       title: {required: true, type: string}
 
 permissions:
-  contents: write   # releases (durable store) + report commits
+  contents: write   # releases (durable store)
   issues: write     # failure notification
 
 jobs:
@@ -26,12 +24,17 @@ jobs:
       PYTHONUNBUFFERED: "1"
       PYTHONPATH: src
     steps:
-      - uses: actions/checkout@v4.2.2
-      - uses: actions/setup-python@v5.3.0
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
         with:
           python-version: "3.12.8"
           cache: pip
       - run: pip install -r requirements.txt
+      - name: Clear stale tracked report outputs
+        run: |
+          mkdir -p reports exports audit
+          rm -f audit/latest_audit.md audit/manual_verification_sample.csv exports/opportunity_scores_latest.csv exports/competitor_candidates.csv exports/research_queue.csv
+          rm -rf reports/daily reports/weekly reports/monthly reports/enrichment
       - name: Restore durable store
         id: restore
         run: |
@@ -39,15 +42,20 @@ jobs:
           python -m mio storage restore $FLAG
       - name: Run
         id: main
-        run: ${{ inputs.command }}
-      - name: Persist durable store (also after failure/timeout, only if restore succeeded)
-        if: always() && steps.restore.outcome == 'success'
+        run: |
+          set +e
+          ${{ inputs.command }}
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          exit "$code"
+      - name: Persist durable store (only successful or resumable collection)
+        if: always() && steps.restore.outcome == 'success' && (steps.main.outcome == 'success' || steps.main.outputs.exit_code == '3') && inputs.title != 'system_audit' && inputs.title != 'live_sample_recheck'
         run: |
           if [ "${{ inputs.snapshot_month }}" = "true" ]; then M="--snapshot-month $(date -u +%Y-%m)"; else M=""; fi
           python -m mio storage persist $M
       - name: Upload reports as convenience artifact (NOT the system of record)
         if: always()
-        uses: actions/upload-artifact@v4.4.3
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
         with:
           name: reports-${{ github.run_id }}
           path: |
@@ -56,15 +64,6 @@ jobs:
             exports
           retention-days: 14
           if-no-files-found: ignore
-      - name: Commit small reports to Git (never the database)
-        if: always() && steps.restore.outcome == 'success'
-        run: |
-          git config user.name "mio-bot"; git config user.email "mio-bot@users.noreply.github.com"
-          git add reports exports audit
-          if git diff --cached --quiet; then echo "nothing to commit"; exit 0; fi
-          git commit -m "${{ inputs.title }}: ${{ github.run_id }} [skip ci]"
-          for i in 1 2 3; do git pull --rebase origin ${{ github.ref_name }} && git push origin HEAD:${{ github.ref_name }} && exit 0; sleep 5; done
-          exit 1
       - name: Notify on failure (opens a GitHub issue -> email to watchers)
         if: failure()
         run: |

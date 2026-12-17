@@ -18,7 +18,8 @@ def latest_complete_run(conn):
 
 
 def effective(conn, run_id):
-    rows = conn.execute("SELECT s.* FROM actor_seen a JOIN actor_snapshots s ON s.snapshot_id=a.snapshot_id "
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(actor_snapshots)") if r[1] != "raw_zlib"]
+    rows = conn.execute("SELECT "+", ".join("s."+c for c in cols)+", a.observed_at FROM actor_seen a JOIN actor_snapshots s ON s.snapshot_id=a.snapshot_id "
                         "WHERE a.run_id=?", (run_id,)).fetchall()
     return {r["actor_id"]: dict(r) for r in rows}
 
@@ -80,9 +81,9 @@ def _brief(s):
 def failure_rate(s, A):
     """(failed+timed-out)/total over 30d public runs; None if unavailable or too few runs."""
     t, f, to = s.get("runs_30d_total"), s.get("runs_30d_failed"), s.get("runs_30d_timed_out")
-    if t is None or f is None or t < A["min_runs_for_failure_rate"]:
+    if t is None or f is None or to is None or t < A["min_runs_for_failure_rate"] or min(f,to) < 0 or f+to > t:
         return None
-    return (f + (to or 0)) / t
+    return (f + to) / t
 
 
 def missing_field_report(conn, run_id):

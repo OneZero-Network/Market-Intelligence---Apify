@@ -20,10 +20,17 @@ def tokens(s):
 
 
 def build_index(snaps):
+    # Retrieve title/name matches without dropping popular tokens; use task aliases and
+    # description only as supplementary evidence. This is retrieval, not exhaustive market proof.
     idx = defaultdict(set)
     toks = {}
     for aid, s in snaps.items():
-        t = tokens(f'{s["title"] or ""} {s["name"] or ""}')
+        title = f'{s.get("title") or ""} {s.get("name") or ""}'.lower()
+        title = re.sub(r"\b(?:extract(?:or|ion)?|crawl(?:er|ing)?|scrap(?:er|ing|e))\b", "scrape", title)
+        title = re.sub(r"\b(?:twitter|x\.com)\b", "twitter", title)
+        t = tokens(title)
+        # Drop numeric version suffixes, not platform names.
+        t = {x for x in t if not x.isdigit()}
         toks[aid] = t
         for x in t:
             idx[x].add(aid)
@@ -34,13 +41,9 @@ def competitors(aid, idx, toks, thr):
     t = toks[aid]
     if not t:
         return []
-    cand = set()
-    for x in t:
-        if len(idx[x]) <= 400:  # ignore ultra-common tokens
-            cand |= idx[x]
+    cand = set().union(*(idx[x] for x in t))
     cand.discard(aid)
-    return [c for c in cand if len(t & toks[c]) / len(t | toks[c]) >= thr]
-
+    return sorted(c for c in cand if len(t & toks[c]) / len(t | toks[c]) >= thr)
 
 def _clip(x):
     return max(0.0, min(1.0, x))
@@ -81,20 +84,13 @@ def score_actor(s, comps, snaps, history, cfg, detail, manual):
         d["maintenance_weakness"] = None
         why["maintenance_weakness"] = "unknown: modifiedAt unavailable"
     n = len(comps)
-    d["competition_favourability"] = _clip(1 - n / S["competitor_cap"])
-    why["competition_favourability"] = f"{n} similarly-named actors (title-token heuristic; verify manually)"
-    prices = [snaps[c]["price_usd"] for c in comps if snaps[c]["price_usd"] and snaps[c]["pricing_model"] != "FREE"]
-    if s["price_usd"] and prices:
-        prices.sort()
-        med = prices[len(prices) // 2]
-        d["pricing_attractiveness"] = _clip(s["price_usd"] / med / 2) if med else None
-        why["pricing_attractiveness"] = f"price {s['price_usd']} vs cluster median {med} (room to undercut; says nothing about paid demand)"
-    else:
-        d["pricing_attractiveness"] = None
-        why["pricing_attractiveness"] = "unknown: price or comparable prices unavailable"
+    d["competition_favourability"] = None  # title similarity cannot prove market favourability
+    why["competition_favourability"] = f"{n} similar title/task candidates (not exhaustive; zero is not absence of competition)"
+    d["pricing_attractiveness"] = None
+    why["pricing_attractiveness"] = "unknown: comparable full workload cost and willingness to pay require verification"
     for k in MANUAL_DIMS:
         m = (manual or {}).get(k)
-        if isinstance(m, dict) and m.get("value") is not None and m.get("source"):
+        if isinstance(m, dict) and isinstance(m.get("value"),(int,float)) and not isinstance(m["value"],bool) and 0 <= m["value"] <= 1 and m.get("source") and m.get("note"):
             d[k] = _clip(float(m["value"]))
             why[k] = f"manual: {m.get('note', '')} [{m['source']}]"
         else:
@@ -122,6 +118,8 @@ def decide(dims, comp, frac, s, cfg):
         return "Reject", "manual compliance assessment unfavourable"
     if dims.get("ai_replacement_resistance") is not None and dims["ai_replacement_resistance"] < 0.3:
         return "Reject", "manual AI-replacement assessment unfavourable"
+    if any(dims.get(k) is None for k in ("ai_replacement_resistance", "compliance_favourability", "differentiation", "retention_potential")):
+        return "Hold", "manual AI, compliance, differentiation and retention evidence required"
     if comp >= S["investigate_threshold"]:
         return "Investigate", "score above threshold; manual AI/legal/competition review still required before any build"
     return "Hold", "score below investigate threshold"

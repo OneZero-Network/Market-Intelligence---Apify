@@ -1,0 +1,23 @@
+name: weekly_market_discovery
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 6'
+
+concurrency:
+  group: mio-data          # ALL workflows share one group: no overlapping writers to the durable store
+  cancel-in-progress: false
+permissions:
+  contents: write
+  issues: write
+jobs:
+  go:
+    if: github.event_name == 'workflow_dispatch' || vars.MIO_ENABLE_SCHEDULES == 'true'
+    uses: ./.github/workflows/_pipeline.yml
+    secrets: inherit
+    with:
+      title: "weekly_market_discovery"
+      command: "python -m mio baseline"
+      allow_empty_store: false
+      snapshot_month: false
+      timeout_minutes: 170

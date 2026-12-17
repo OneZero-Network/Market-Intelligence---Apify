@@ -10,15 +10,15 @@ api:
 limits:
   max_requests_per_run: 6000
   max_runtime_minutes: 120    # collector stops gracefully (status=partial) and can resume
-  max_db_mb: 900              # audit FAILS above this; persist refuses above 1900
+  max_db_mb: 900              # stop collection before next page; migration is bounded too
   detail_scan_top_n: 300      # weekly: actors enriched via actor-get
   detail_scan_new_per_day: 50
   missing_check_per_day: 50
 collection:
   # Extra passes with different sort orders, unioned + de-duplicated, in case the
   # API caps deep offsets. Sort values are UNVERIFIED until first live run.
-  extra_sorts: ["popularity", "newest", "lastUpdate"]
-  min_coverage_for_removal: 0.98   # only mark actors removed if >=98% of API total was seen
+  extra_sorts: []
+  min_coverage_for_removal: 1.0   # only flag missing listings if exact coverage (not proof of removal)
   store_raw_payload: true
 analysis:
   usage_change_min_abs_users_7d: 20
@@ -32,7 +32,7 @@ analysis:
   min_users_30d_candidate: 50
   competitor_similarity: 0.5
 scoring:
-  min_known_weight_fraction: 0.35   # auto-derivable dims are at most ~50% of total weight
+  min_known_weight_fraction: 0.65   # auto-derivable dims are at most ~50% of total weight
   investigate_threshold: 0.60
   min_demand_for_investigate: 0.35
   demand_users_30d_full_score: 5000

@@ -11,11 +11,12 @@ permissions:
   issues: write
 jobs:
   go:
+    if: github.event_name == 'workflow_dispatch' || vars.MIO_ENABLE_SCHEDULES == 'true'
     uses: ./.github/workflows/_pipeline.yml
     secrets: inherit
     with:
       title: "daily_market_scan"
-      command: "python -m mio daily"
+      command: "python -m mio targeted"
       allow_empty_store: false
       snapshot_month: false
       timeout_minutes: 150

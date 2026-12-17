@@ -7,9 +7,9 @@ STORE_REQUIRED = ("id",)
 def validate_store_item(item):
     if not isinstance(item, dict):
         return "not an object"
-    if not item.get("id"):
+    if not isinstance(item.get("id"),str) or not item["id"] or not item["id"].isalnum():
         return "missing id"
-    if not (item.get("name") and item.get("username")):
+    if not all(isinstance(item.get(k),str) and item[k] for k in ("name","username")):
         return "missing name/username"
     return None
 
@@ -18,6 +18,10 @@ def normalize_store_item(item: dict) -> dict:
     cp = item.get("currentPricingInfo") if isinstance(item.get("currentPricingInfo"), dict) else None
     model = cp.get("pricingModel") if cp else None
     price = to_float(cp.get("pricePerUnitUsd")) if cp else None
+    if model == "FLAT_PRICE_PER_MONTH":
+        price = to_float(pick(cp,"pricePerUnitUsd","pricePerMonthUsd"))
+    if model == "PAY_PER_EVENT":
+        price = None  # no scalar represents a multi-event/tier bill
     if model == "FREE" and price is None:
         price = 0.0  # the model itself states it is free: genuine zero
     cats = item.get("categories")
@@ -49,19 +53,56 @@ def normalize_store_item(item: dict) -> dict:
         "runs_30d_failed": to_int(rs.get("FAILED")),
         "runs_30d_timed_out": to_int(rs.get("TIMED-OUT")),
         "runs_30d_aborted": to_int(rs.get("ABORTED")),
-        "rating": to_float(pick(item, "actorReviewRating", "reviewRating", "rating")),
-        "review_count": to_int(pick(item, "actorReviewCount", "reviewCount", "reviewsCount")),
-        "bookmark_count": to_int(pick(item, "bookmarkCount")),
+        "rating": to_float(pick(item, "stats.actorReviewRating", "actorReviewRating", "reviewRating", "rating")),
+        "review_count": to_int(pick(item, "stats.actorReviewCount", "actorReviewCount", "reviewCount", "reviewsCount")),
+        "bookmark_count": to_int(pick(item, "stats.bookmarkCount", "bookmarkCount")),
         "pricing_model": model, "price_usd": price,
-        "price_unit": cp.get("unitName") if cp else None,
+        "price_unit": ("month" if model == "FLAT_PRICE_PER_MONTH" else cp.get("unitName") if cp else None),
         "pricing_json": canon(cp) if cp else None,
         "mcp_status": mcp,
     }
     return n
 
 
-def content_hash(norm: dict) -> str:
-    return sha256(canon(norm))
+NORMALIZER_VERSION = 2
+
+
+def content_hash(norm: dict, raw_hash=None) -> str:
+    return sha256(canon({"version": NORMALIZER_VERSION, "normalized": norm, "raw_sha256": raw_hash}))
+
+
+def pricing_events(cp):
+    """Preserve individual billing events; do not equate event, result or monthly prices."""
+    if not isinstance(cp, dict):
+        return []
+    events = pick(cp, "pricingPerEvent.actorChargeEvents")
+    if not isinstance(events, dict):
+        return []
+    return [{"event": name, "title": ev.get("eventTitle"), "description": ev.get("eventDescription"),
+             "price_usd": to_float(ev.get("eventPriceUsd")), "tiers": ev.get("eventTieredPricingUsd"),
+             "one_time": ev.get("isOneTimeEvent"), "primary": ev.get("isPrimaryEvent"),
+             "platform_usage_paid_by_user": cp.get("isPPEPlatformUsagePaidByUser"),
+             "effective_at": cp.get("startedAt")} for name, ev in sorted(events.items()) if isinstance(ev, dict)]
+
+
+def detail_metrics(d, observed_at):
+    """Only allowlisted public metrics; avoid retaining actor source/env vars."""
+    stub = dict(d, name=d.get("name") or "unknown", username=d.get("username") or "unknown")
+    pricing = d.get("pricingInfos")
+    if isinstance(pricing, list):
+        from .util import parse_ts
+        now = parse_ts(observed_at)
+        active = [p for p in pricing if isinstance(p, dict) and parse_ts(p.get("startedAt")) is not None
+                  and parse_ts(p["startedAt"]).tzinfo is not None and parse_ts(p["startedAt"]) <= now]
+        if active:
+            stub["currentPricingInfo"] = max(active, key=lambda p: parse_ts(p["startedAt"]))
+    n = normalize_store_item(stub)
+    fields = ("created_at", "modified_at", "total_users", "users_7d", "users_30d", "users_90d", "total_runs",
+              "runs_30d_total", "runs_30d_succeeded", "runs_30d_failed", "runs_30d_timed_out", "runs_30d_aborted",
+              "rating", "review_count", "bookmark_count", "pricing_model", "price_usd", "price_unit", "pricing_json")
+    return {**{k: n[k] for k in fields}, "pricing_history": pricing if isinstance(pricing, list) else None,
+            "developer_verified": pick(d,"isVerified","isDeveloperVerified"), "deprecated": d.get("isDeprecated"), "maintenance_notice": d.get("notice")}
+
 
 
 def normalize_detail(d: dict, input_schema: dict | None) -> dict:

@@ -56,6 +56,7 @@ class FakeSession:
 def env(tmp_path, monkeypatch):
     monkeypatch.setenv("MIO_DATA_DIR", str(tmp_path / "data"))
     cfg = C.load_config()
+    cfg["data_origin"] = "fixture"
     cfg["api"]["page_size"] = 10
     cfg["api"]["min_interval_seconds"] = 0
     cfg["collection"]["extra_sorts"] = []

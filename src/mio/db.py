@@ -1,7 +1,7 @@
 import sqlite3
 from .config import db_path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta(key TEXT PRIMARY KEY, value TEXT);
@@ -62,7 +62,23 @@ def connect(path=None):
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     conn.executescript(SCHEMA)
-    conn.execute("INSERT OR IGNORE INTO schema_meta VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
+    # Additive migration; existing snapshots are not overwritten.
+    def add(table, column, definition):
+        if column not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+    add("actor_seen", "observed_at", "TEXT")
+    add("actor_snapshots", "normalizer_version", "INTEGER NOT NULL DEFAULT 1")
+    add("runs", "data_origin", "TEXT NOT NULL DEFAULT 'legacy_unverified'")
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS snapshot_migrations(old_id INTEGER PRIMARY KEY, new_id INTEGER NOT NULL, migrated_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS detail_observations(run_id TEXT NOT NULL, actor_id TEXT NOT NULL, detail_id INTEGER NOT NULL,
+      observed_at TEXT NOT NULL, metrics_json TEXT NOT NULL, PRIMARY KEY(run_id,actor_id));
+    CREATE INDEX IF NOT EXISTS ix_detail_obs ON detail_observations(actor_id,observed_at);
+    CREATE INDEX IF NOT EXISTS ix_seen_actor ON actor_seen(actor_id,observed_at);
+    CREATE TABLE IF NOT EXISTS feedback_evidence(id TEXT PRIMARY KEY, actor_id TEXT NOT NULL, source_url TEXT NOT NULL,
+       observed_at TEXT NOT NULL, kind TEXT NOT NULL, excerpt TEXT NOT NULL, verified_by TEXT NOT NULL);
+    """)
+    conn.execute("INSERT OR REPLACE INTO schema_meta VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
     conn.commit()
     return conn
 
@@ -73,3 +89,8 @@ def log_error(conn, run_id, stage, url, status, message):
                  (run_id, utcnow(), stage, url, status, str(message)[:500]))
     conn.execute("UPDATE runs SET errors_count=errors_count+1 WHERE run_id=?", (run_id,))
     conn.commit()
+
+
+def size_mb(conn):
+    # SQLite allocated pages (including pages represented in the WAL).
+    return conn.execute("PRAGMA page_count").fetchone()[0] * conn.execute("PRAGMA page_size").fetchone()[0] / 1e6

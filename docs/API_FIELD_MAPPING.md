@@ -1,16 +1,24 @@
-# API availability & field mapping  (STATUS: UNVERIFIED - no live access from build sandbox)
-| Required field | Source (expected) | Status |
+# API fields — documented shape and live verification status
+
+Official source documentation checked for this release:
+- https://docs.apify.com/api/v2/store-get
+- https://docs.apify.com/api/v2/actor-get
+- https://docs.apify.com/api/v2/actor-build-get
+
+| Field | Mapping | Notes |
 |---|---|---|
-| Actor ID, name, username, URL | `/v2/store` item `id,name,username` (+ derived `apify.com/{username}/{name}`) | expected available |
-| Category / tags / description | item `categories`, `tags`, `description`, `title` | verify `tags` |
-| Created / modified | item `createdAt/modifiedAt` if present, else `/v2/acts/{id}` | verify |
-| Total / 7d / 30d / 90d users | item `stats.totalUsers`, `totalUsers7Days`, `totalUsers30Days`, `totalUsers90Days` | expected available |
-| Runs, 30d success/fail | `stats.totalRuns`, `stats.publicActorRunStats30Days{SUCCEEDED,FAILED,TIMED-OUT,ABORTED,TOTAL}` | verify |
-| Ratings / review count | item `actorReviewRating` / `actorReviewCount` (fallback keys tried) | verify; may be absent |
-| Review text, complaints, requests, unresolved issues | none confirmed in public API | **UNAVAILABLE in v1** |
-| Pricing | item `currentPricingInfo{pricingModel,pricePerUnitUsd,unitName,pricingPerEvent}` (raw kept in `pricing_json`) | verify event pricing shape |
-| Input parameters | `/v2/acts/{id}/builds/default` -> `inputSchema` | verify endpoint |
-| Output structure | not collected (would require runs) | unavailable |
-| Integrations / MCP | category contains MCP, or text mentions MCP; integrations not collected | partial |
-| Listing status | presence in store listing + direct probe of missing actors | implemented |
-Procedure for first live run: run baseline, open the "Missing information" table in the daily report, compare 5 raw payloads (`raw_zlib`) with `normalize.py`, correct mapping, re-run `--fresh`.
+| Actor ID, name, title, username | Store item top-level fields | Validate ID and required identity fields |
+| Active users | `stats.totalUsers7Days`, `totalUsers30Days`, `totalUsers90Days` | Usage, not paid demand |
+| Lifetime usage | `stats.totalRuns`, `stats.totalUsers` | Owner inclusion may differ by metric |
+| Review metrics | `stats.actorReviewRating`, `stats.actorReviewCount`, `stats.bookmarkCount` where returned | Missing is unknown, zero preserved |
+| Recent public runs | Actor detail `stats.publicActorRunStats30Days` keys TOTAL, SUCCEEDED, FAILED, TIMED-OUT, ABORTED | Excludes owner runs according to docs; may not be available on Store listing |
+| Lifecycle | Actor detail `createdAt`, `modifiedAt`, `isPublic`, `isDeprecated`, `notice` | Do not assume old timestamp means abandoned |
+| Price model | Store `currentPricingInfo.pricingModel`; detail `pricingInfos` with effective `startedAt` | Historical and current records separate |
+| Monthly / result | `pricePerUnitUsd`; monthly unit is month; per-result unit `unitName` | Tiered result model `tieredPricing` kept as JSON; not scalarized |
+| Pay per event | `pricingPerEvent.actorChargeEvents.*.eventPriceUsd` or `eventTieredPricingUsd`; `isOneTimeEvent`, `isPrimaryEvent` | Events exported separately; preserve platform usage charge flag and effective dates |
+| Developer identity | `isVerified` where returned | Verified identity not verified functionality |
+| MCP | Category/text mention | Not proof of callable MCP endpoint |
+| Input schema | Optional build endpoint (off by default); Store supports optional `includeInputSchema` | Actual endpoint and field presence pending pilot; no fake schema |
+| Review text, actual paying users, exact revenues | No confirmed public API used | Unknown; manual reviewed evidence import supported |
+
+These paths are documentation-checked, not live-verified against the user's database. Run `baseline_recovery`, then `live_sample_recheck`, then a targeted pilot. Export field coverage, raw evidence reference and comparison timestamps. Do not infer absence from missing fields.

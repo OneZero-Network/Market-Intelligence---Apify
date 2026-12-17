@@ -1,6 +1,7 @@
 import datetime as dt
 import hashlib
 import json
+import math
 
 
 def utcnow() -> str:
@@ -46,8 +47,9 @@ def to_int(v):
     if v is None or isinstance(v, bool):
         return None
     try:
-        return int(v)
-    except (TypeError, ValueError):
+        n = int(v)
+        return n if n >= 0 and (not isinstance(v,float) or v == n) else None
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -55,6 +57,7 @@ def to_float(v):
     if v is None or isinstance(v, bool):
         return None
     try:
-        return float(v)
-    except (TypeError, ValueError):
+        n = float(v)
+        return n if math.isfinite(n) and n >= 0 else None
+    except (TypeError, ValueError, OverflowError):
         return None

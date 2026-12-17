@@ -1,63 +1,28 @@
-# Design, limitations, cost, effort
+# Design — v2 corrective release
 
-## 1. Approach
-Official API only (`GET /v2/store`, `GET /v2/acts/{id}`, default-build input schema). No browser scraping, no paid services.
-Pipeline per run: restore store -> paginate `/store` (checkpointed) -> validate each item -> hash normalised content ->
-insert snapshot **only if content changed**, always record presence in `actor_seen` -> finalize (removal detection only
-if status=complete and coverage >= 98% of API `total`) -> diff vs previous complete run -> score -> report -> persist.
+Read START_HERE.md and RELEASE_NOTES_0.2.md before use. The original system is maintained, not replaced with a new platform.
 
-## 2. Durable storage
-SQLite is gzip-compressed and stored as an asset on a GitHub Release (`data-store`), with SHA-256, `integrity_check`,
-post-upload re-download verification and one previous generation (`mio.prev.sqlite.gz`). Monthly immutable copies:
-`snapshot-YYYY-MM` releases. Git only receives small Markdown/CSV reports. Missing store = hard failure (except the
-manual baseline) so a failed restore cannot silently restart history. Persist runs even after failure/timeout.
-All workflows share one concurrency group (no concurrent writers). Note: GitHub keeps at most one *pending* run per group.
+## Collection and storage
 
-## 3. Data semantics
-Unavailable = `NULL` (key absent/JSON null). Zero = `0`. `FREE` pricing model => price 0.0 (stated by source).
-Nothing is estimated. Reviews table exists but is **not populated** (see limitations).
+Store listing scans are paginated, bounded and checkpointed. A complete run means unique count equals reported total with no invalid rows and valid observed pagination, not a transactional snapshot of a changing marketplace. Partial scans cannot trigger missing-listing detection. A detail scan enriches selected Actors independently, with source and timestamp. Details may be stale relative to later listing observations; the newer source is preferred. Raw retained evidence is hashed; source content changes are recorded even if normalised fields do not change. A content reversion reuses a historical snapshot but gets a new observation. Legacy raw reprocessing keeps both versions; missing old observations are not fabricated.
 
-## 4. Scoring
-15 dimensions, 0..1, higher = more favourable to building, weights in config. 8 are derivable from marketplace data;
-7 (technical feasibility, infra, AI-replacement resistance, differentiation, retention, compliance, maintenance burden)
-are **manual only** via `config/manual_assessments.yml` (each requires a source URL). Unknown dimensions are excluded and
-the report shows the known-weight fraction. Decisions: `Reject` (demand below threshold/unfavourable manual input),
-`Hold`, `Investigate` (= spend research effort; never "build"). Top 10 is one-per-competitor-cluster and may be empty.
+GitHub Actions restore the existing checksum-verified Release data, execute, and persist only successful or resumable collection results. Before canonical promotion, a stage and previous generation are verified. GitHub release asset replacement is not atomic across the two files; use the independent original backup and explicit rollback procedure. The canonical pair is never accepted on hash mismatch. Scheduled jobs are opt-in and all share a concurrency group. Reports are artifacts, not continually committed CSVs.
 
-## 5. Reverse-logic checklist (manual, per shortlisted opportunity)
-Answer in the weekly report workflow notes / manual_assessments: (1) can ChatGPT/Claude/Gemini do it; (2) free OSS equivalent;
-(3) # equivalent Actors; (4) cheaper/faster/better-established competitors; (5) needs external data/permissions/continuous run;
-(6) accumulates original data; (7) reason to return; (8) platform obsolescence risk; (9) evidence of *paid* demand; (10) legality.
-The system does not automate these; it refuses to score them without human input.
+## Commercial evidence
 
-## 6. Estimated cost (assumptions, unverified until live run)
-Store size unknown; assume <=30k actors => ~300 requests/scan (page size 100), +~900 if the 3 extra sort passes are needed.
-Weekly detail: ~300 actors x 2 calls = 600 requests. Runner time ~10-40 min/daily scan (0.35 s spacing). Monthly ~ 15 scans + 4 weekly
-~ 600-1,500 runner-minutes: **$0 on a public repo; may exhaust the 2,000 free minutes on a private repo - prefer public/free or set `min_interval` lower.**
-Storage: change-only snapshots with compressed raw payload; growth depends on how often metrics change (popular actors change daily).
-Measure in the first week; `limits.max_db_mb` audit alarm at 900 MB. No Hetzner, DB, dashboard or AI subscription. Monthly cash cost: **$0** expected.
+Observed demand, observed weakness and data completeness remain separate from a commercial decision. The research queue requires a measurable signal; title/task similarity is unverified and zero matches does not establish absence. Never compare monthly, result and multi-event pricing without an equivalent workload model. AI substitution and data rights require evidence from independent research. Hold rows do not get commercial composite scores. Only Investigate entries can enter the opportunity shortlist; none means none.
 
-## 7. Compliance considerations
-Review Apify Terms of Use / API terms and robots policy before relying on this commercially; store only public listing
-metadata; no personal data (developer usernames are public identifiers - minimise; do not enrich). Commercial reuse of
-derived data and any future display of competitor text needs legal review (acceptance item 10 is **not** answered by this code).
-Rate limits are conservative; we do not evade access controls.
+## Human review checklist (10 questions)
 
-## 8. Known limitations / honest status
-- **Not run live.** The build sandbox could not reach `api.apify.com` (HTTP 000). Field names in `normalize.py` and sort values
-  (`popularity|newest|lastUpdate`), `/builds/default`, `publicActorRunStats30Days`, rating/review keys are from documentation
-  recall and are **UNVERIFIED**. First live run may show them as 100% missing in the audit "Missing information" table: fix mapping, don't trust blanks.
-- **No customer review text / complaints / feature requests / unresolved issues**: no confirmed public API. Needs a decision:
-  permitted HTML collection (terms check) or accept the gap. Rating-based dissatisfaction depends on whether the store payload exposes ratings.
-- **No baseline dataset, no real sample reports, no 50-actor manual verification, no live acceptance test** were possible; `samples/` is synthetic.
-  `audit/manual_verification_sample.csv` is generated for a human to complete.
-- Competition clustering = title-token overlap heuristic; "similar" is not "equivalent". Verify manually.
-- Per-actor `users_30d`-style stats are platform usage, not paying customers or revenue; no revenue estimates are produced.
-- Actions are pinned to release tags, not commit SHAs (could not verify SHAs offline) - pin before production.
-- Execution cost is request/minute count, not billing data.
-- The `monthly` workflow runs the audit + historical report; deeper trend/category analysis is basic in v1.
+1. Can ChatGPT, Claude or Gemini do the same task internally?
+2. Can free/open-source software do it economically?
+3. Which other Actors and non-Apify providers are equivalent substitutes?
+4. Are competitors cheaper or more reliable for the same workload?
+5. Does this require lawful external data or permissions?
+6. Can the service accumulate evidence with actual commercial value?
+7. Why would customers return, and what evidence supports it?
+8. What happens if a major AI platform offers it free?
+9. Is there genuine willingness to pay, rather than public usage alone?
+10. What data rights, compliance and operating costs apply?
 
-## 9. Estimated remaining effort (one engineer)
-Day 1: push, run baseline, fix field mapping against real payloads. Day 2: tune pagination/coverage, size/time. Day 3: review-source decision +
-terms check. Day 4: 50-actor manual verification + failure drills in real Actions (interrupt, duplicate dispatch). Then 2-3 weeks of daily history
-before growth/maintenance signals mean anything. ~1 working week + observation window.
+Use `config/manual_assessments.yml` for source-linked judgments and `config/feedback_template.csv` for reviewed feedback. These are human evidence inputs, not AI-generated truth. Do not collect private information. In v2 the manual feedback CLI can be run against a restored DB by an operator; no automated review-text extraction or remote UI is included.

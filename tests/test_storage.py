@@ -53,3 +53,16 @@ def test_restore_detects_corruption(env, fake_gh, tmp_path):
     asset.write_bytes(asset.read_bytes()[:-20] + b"corruptcorruptcorrupt")
     with pytest.raises(storage.StorageError):
         storage.restore(tmp_path / "y" / "mio.sqlite")
+
+
+def test_previous_generation_checksum_and_explicit_recovery(env,fake_gh,tmp_path):
+    conn,rid,*_=scan(env,[make_item(1)])
+    path=Path(os.environ['MIO_DATA_DIR'])/'mio.sqlite'
+    storage.persist(path)
+    scan(env,[make_item(1),make_item(2)],conn=conn)
+    storage.persist(path)
+    assert (tmp_path/'releases/data-store/mio.prev.sqlite.gz.sha256').exists()
+    target=tmp_path/'recovered/mio.sqlite'
+    assert storage.restore(target,previous=True)=='restored'
+    with sqlite3.connect(target) as c:
+        assert c.execute('SELECT COUNT(*) FROM actors').fetchone()[0]==1

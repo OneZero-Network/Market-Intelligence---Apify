@@ -6,7 +6,7 @@ import zlib
 
 from . import db as dbm
 from .http import ApifyHTTP, BudgetExceeded
-from .normalize import (normalize_store_item, validate_store_item, content_hash, normalize_detail)
+from .normalize import (normalize_store_item, validate_store_item, content_hash, normalize_detail, detail_metrics, NORMALIZER_VERSION)
 from .util import utcnow, canon, sha256, parse_ts
 
 log = logging.getLogger("mio.collect")
@@ -30,8 +30,8 @@ def new_run_id(kind):
 def start_run(conn, kind, cfg, resume=True):
     """Resume the latest partial/running run of the same kind (<36h old) if allowed."""
     if resume:
-        r = conn.execute("SELECT * FROM runs WHERE kind=? AND status IN ('partial','running') "
-                         "ORDER BY started_at DESC LIMIT 1", (kind,)).fetchone()
+        r = conn.execute("SELECT * FROM runs WHERE kind=? AND status IN ('partial','running') AND config_hash=? AND data_origin=? "
+                         "ORDER BY started_at DESC LIMIT 1", (kind, cfg["_hash"], cfg.get("data_origin", "live"))).fetchone()
         if r:
             age = (parse_ts(utcnow()) - parse_ts(r["started_at"])).total_seconds() / 3600
             if age < 36:
@@ -43,8 +43,8 @@ def start_run(conn, kind, cfg, resume=True):
             conn.execute("UPDATE runs SET status='failed', notes='abandoned (stale partial)' WHERE run_id=?",
                          (r["run_id"],))
     rid = new_run_id(kind)
-    conn.execute("INSERT INTO runs(run_id,kind,status,started_at,git_sha,config_hash) VALUES(?,?,?,?,?,?)",
-                 (rid, kind, "running", utcnow(), git_sha(), cfg["_hash"]))
+    conn.execute("INSERT INTO runs(run_id,kind,status,started_at,git_sha,config_hash,data_origin) VALUES(?,?,?,?,?,?,?)",
+                 (rid, kind, "running", utcnow(), git_sha(), cfg["_hash"], cfg.get("data_origin", "live")))
     conn.commit()
     return rid
 
@@ -58,7 +58,9 @@ def _last_hashes(conn):
 def _store_item(conn, run_id, item, last, cfg, now, source_url):
     aid = item["id"]
     norm = normalize_store_item(item)
-    h = content_hash(norm)
+    raw = canon(item)
+    raw_hash = sha256(raw)
+    h = content_hash(norm, raw_hash)
     prev = last.get(aid)
     if prev and prev[0] == h:
         sid = prev[1]
@@ -67,18 +69,18 @@ def _store_item(conn, run_id, item, last, cfg, now, source_url):
         blob = zlib.compress(raw.encode(), 6) if cfg["collection"]["store_raw_payload"] else None
         cur = conn.execute(
             f"INSERT OR IGNORE INTO actor_snapshots(actor_id,run_id,collected_at,source_url,content_hash,raw_zlib,"
-            f"raw_sha256,{','.join(norm)}) VALUES(?,?,?,?,?,?,?,{','.join('?' * len(norm))})",
-            (aid, run_id, now, source_url, h, blob, sha256(raw), *norm.values()))
+            f"raw_sha256,normalizer_version,{','.join(norm)}) VALUES(?,?,?,?,?,?,?,?,{','.join('?' * len(norm))})",
+            (aid, run_id, now, source_url, h, blob, raw_hash, NORMALIZER_VERSION, *norm.values()))
         if cur.rowcount:
             sid = cur.lastrowid
         else:  # same content seen earlier in history (e.g. reverted change): reuse that row
             sid = conn.execute("SELECT snapshot_id FROM actor_snapshots WHERE actor_id=? AND content_hash=?",
                                (aid, h)).fetchone()[0]
         last[aid] = (h, sid)
-    conn.execute("INSERT OR IGNORE INTO actor_seen(run_id,actor_id,snapshot_id) VALUES(?,?,?)", (run_id, aid, sid))
+    conn.execute("INSERT INTO actor_seen(run_id,actor_id,snapshot_id,observed_at) VALUES(?,?,?,?) ON CONFLICT(run_id,actor_id) DO UPDATE SET snapshot_id=excluded.snapshot_id, observed_at=excluded.observed_at", (run_id, aid, sid, now))
     a = conn.execute("SELECT 1 FROM actors WHERE actor_id=?", (aid,)).fetchone()
     if a:
-        conn.execute("UPDATE actors SET last_seen_run=?, last_seen_at=?, status='active', missing_since_run=NULL "
+        conn.execute("UPDATE actors SET last_seen_run=?, last_seen_at=?, status='active', missing_since_run=NULL, missing_check=NULL "
                      "WHERE actor_id=?", (run_id, now, aid))
     else:
         conn.execute("INSERT INTO actors(actor_id,first_seen_run,first_seen_at,last_seen_run,last_seen_at) "
@@ -93,11 +95,15 @@ def collect_store(conn, http: ApifyHTTP, cfg, run_id, deadline):
     cp = json.loads(row["checkpoint"]) if row and row["checkpoint"] else {"pass": 0, "offset": 0, "totals": {}}
     last = _last_hashes(conn)
     status = "complete"
+    initial_requests = http.requests_made
+    initial_bytes = http.bytes
+    prior = conn.execute("SELECT requests_made,bytes_received FROM runs WHERE run_id=?", (run_id,)).fetchone()
+    base_requests, base_bytes = prior[0], prior[1]
     try:
         while cp["pass"] < len(passes):
             sort = passes[cp["pass"]]
             while True:
-                if time.monotonic() > deadline:
+                if time.monotonic() > deadline or dbm.size_mb(conn) >= cfg["limits"]["max_db_mb"]:
                     status = "partial"
                     raise StopIteration
                 params = {"limit": page, "offset": cp["offset"]}
@@ -110,13 +116,27 @@ def collect_store(conn, http: ApifyHTTP, cfg, run_id, deadline):
                     if cp["offset"] == 0 and cp["pass"] == 0:
                         status = "failed"
                         raise StopIteration
-                    break  # abandon this pass (e.g. deep-offset cap); other passes still add coverage
+                    status = "partial"
+                    raise StopIteration  # retry same page on resume
                 d = data["data"]
-                items = d.get("items") or []
+                items = d.get("items")
+                if not isinstance(items, list):
+                    status = "partial"
+                    dbm.log_error(conn, run_id, "store_page", src, code, "invalid items array")
+                    raise StopIteration
                 total = d.get("total")
+                if (not isinstance(total,int) or isinstance(total,bool) or total<0 or
+                    d.get('offset',cp['offset']) != cp['offset'] or d.get('count',len(items)) != len(items)):
+                    status = 'partial'
+                    dbm.log_error(conn,run_id,'store_page',src,code,'invalid pagination metadata')
+                    raise StopIteration
                 if total is not None and sort is None:
                     conn.execute("UPDATE runs SET api_total_reported=? WHERE run_id=?", (total, run_id))
                 if not items:
+                    if total is None or cp["offset"] < total:
+                        status = "partial"
+                        dbm.log_error(conn, run_id, "store_page", src, code, "premature empty page or unknown total")
+                        raise StopIteration
                     break
                 now = utcnow()
                 invalid = 0
@@ -130,7 +150,7 @@ def collect_store(conn, http: ApifyHTTP, cfg, run_id, deadline):
                 cp["offset"] += len(items)
                 conn.execute("UPDATE runs SET items_invalid=items_invalid+?, checkpoint=?, requests_made=?, "
                              "bytes_received=? WHERE run_id=?",
-                             (invalid, json.dumps(cp), http.requests_made, http.bytes, run_id))
+                             (invalid, json.dumps(cp), base_requests + http.requests_made - initial_requests, base_bytes + http.bytes - initial_bytes, run_id))
                 conn.commit()
                 if total is not None and cp["offset"] >= total:
                     break
@@ -147,12 +167,20 @@ def collect_store(conn, http: ApifyHTTP, cfg, run_id, deadline):
         status = "partial"
     seen = conn.execute("SELECT COUNT(*) FROM actor_seen WHERE run_id=?", (run_id,)).fetchone()[0]
     conn.execute("UPDATE runs SET checkpoint=?, actors_discovered=?, actors_scanned=?, requests_made=?, "
-                 "bytes_received=? WHERE run_id=?", (json.dumps(cp), seen, seen, http.requests_made, http.bytes, run_id))
+                 "bytes_received=? WHERE run_id=?", (json.dumps(cp), seen, seen, base_requests + http.requests_made - initial_requests, base_bytes + http.bytes - initial_bytes, run_id))
     conn.commit()
+    return finalize_status(conn, run_id, status)
+
+
+def finalize_status(conn, run_id, status):
+    r = conn.execute("SELECT api_total_reported,actors_scanned,items_invalid FROM runs WHERE run_id=?", (run_id,)).fetchone()
+    if status == "complete" and (r[0] is None or r[1] != r[0] or r[2]):
+        return "partial"
     return status
 
 
 def finalize_store_run(conn, cfg, run_id, status):
+    status = finalize_status(conn, run_id, status)
     r = conn.execute("SELECT api_total_reported, actors_scanned FROM runs WHERE run_id=?", (run_id,)).fetchone()
     total, seen = r["api_total_reported"], r["actors_scanned"]
     cov = (seen / total) if total else None
@@ -166,12 +194,13 @@ def finalize_store_run(conn, cfg, run_id, status):
         notes += "; removal detection OFF (partial run or low coverage)"
     conn.execute("UPDATE runs SET status=?, finished_at=?, notes=? WHERE run_id=?", (status, utcnow(), notes, run_id))
     conn.commit()
+    return status
 
 
 def collect_detail(conn, http, cfg, run_id, actor_ids, deadline, stage="detail"):
     ok = 0
     for aid in actor_ids:
-        if time.monotonic() > deadline:
+        if time.monotonic() > deadline or dbm.size_mb(conn) >= cfg["limits"]["max_db_mb"]:
             break
         url = f"{http.base}/acts/{aid}"
         try:
@@ -180,8 +209,14 @@ def collect_detail(conn, http, cfg, run_id, actor_ids, deadline, stage="detail")
                 dbm.log_error(conn, run_id, stage, url, code, err or "bad envelope")
                 continue
             d = data["data"]
+            if d.get("isPublic") is False:
+                dbm.log_error(conn,run_id,stage,url,code,"nonpublic actor not collected")
+                continue
+            if d.get("id") != aid:
+                dbm.log_error(conn, run_id, stage, url, code, "actor ID mismatch")
+                continue
             schema = None
-            bc, bd, be = http.get(f"/acts/{aid}/builds/default")  # UNVERIFIED endpoint; failure -> unknown
+            bc, bd, be = (http.get(f"/acts/{aid}/builds/default") if cfg['collection'].get('fetch_build_schema',False) else (None,None,None))  # optional, live verification pending
             if not be and isinstance(bd, dict):
                 bdat = bd.get("data") or {}
                 sch = bdat.get("inputSchema")
@@ -196,13 +231,20 @@ def collect_detail(conn, http, cfg, run_id, actor_ids, deadline, stage="detail")
         except BudgetExceeded as e:
             dbm.log_error(conn, run_id, "budget", None, None, e)
             break
+        now = utcnow()
         norm = normalize_detail(d, schema)
-        h = content_hash(norm)
-        raw = canon({"actor": d, "input_schema": schema})
+        metrics = detail_metrics(d, now)
+        # Retain only public, allowlisted evidence. No actor source, env vars or example customer inputs.
+        public = {k: d[k] for k in ("id", "name", "username", "title", "description", "createdAt", "modifiedAt",
+                   "isPublic", "isDeprecated", "stats", "pricingInfos", "currentPricingInfo", "isDeveloperVerified", "isVerified", "notice") if k in d}
+        raw = canon({"actor": public, "normalized_detail": norm, "metrics": metrics})
+        h = content_hash(norm, sha256(raw))
         conn.execute(
             f"INSERT OR IGNORE INTO actor_details(actor_id,run_id,collected_at,source_url,content_hash,raw_zlib,"
             f"raw_sha256,{','.join(norm)}) VALUES(?,?,?,?,?,?,?,{','.join('?' * len(norm))})",
-            (aid, run_id, utcnow(), url, h, zlib.compress(raw.encode(), 6), sha256(raw), *norm.values()))
+            (aid, run_id, now, url, h, zlib.compress(raw.encode(), 6), sha256(raw), *norm.values()))
+        did = conn.execute("SELECT detail_id FROM actor_details WHERE actor_id=? AND content_hash=?", (aid,h)).fetchone()[0]
+        conn.execute("INSERT OR REPLACE INTO detail_observations VALUES(?,?,?,?,?)", (run_id, aid, did, now, canon(metrics)))
         conn.commit()
         ok += 1
     return ok
