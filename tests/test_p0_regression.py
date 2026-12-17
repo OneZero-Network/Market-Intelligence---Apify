@@ -140,3 +140,12 @@ def test_recheck_has_real_scope_not_human(env,tmp_path,monkeypatch):
     assert verify.recheck(conn,env,ApifyHTTP(env,session=sess,sleep=lambda x:None),time.monotonic()+30)==(1,1)
     assert rid in (tmp_path/'audit/live_api_recheck.csv').read_text()
     assert 'not independent human certification' in (tmp_path/'audit/live_api_recheck.md').read_text()
+
+
+def test_reprocess_moves_raw_instead_of_duplicating(env):
+    conn,*_=scan(env,[make_item(1)])
+    raw=conn.execute('SELECT raw_zlib FROM actor_snapshots').fetchone()[0]
+    conn.execute('UPDATE actor_snapshots SET normalizer_version=1,content_hash=?',(sha256('legacy'),));conn.commit()
+    migrate.reprocess(conn,env)
+    rows=conn.execute('SELECT raw_zlib FROM actor_snapshots ORDER BY snapshot_id').fetchall()
+    assert [r[0] for r in rows]==[None,raw]
