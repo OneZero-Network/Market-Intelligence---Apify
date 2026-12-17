@@ -1,0 +1,7 @@
+# Human judgements that cannot be derived from marketplace data.
+# Key = actor_id. Values 0..1 (higher = more favourable to building). Every entry needs a note + source.
+# Unlisted dimensions stay UNKNOWN and are excluded from the composite.
+# Example (delete):
+# AbCdEf123:
+#   ai_replacement_resistance: {value: 0.7, note: "needs live external data + scheduling", source: "https://..."}
+{}

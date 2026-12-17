@@ -1,0 +1,57 @@
+# All limits and thresholds are configurable here (or via MIO_CONFIG=path).
+api:
+  base_url: https://api.apify.com/v2
+  page_size: 100            # items per /store request
+  timeout_seconds: 30
+  min_interval_seconds: 0.35  # rate limit: minimum gap between requests
+  max_retries: 5
+  backoff_base_seconds: 2.0
+  user_agent: "marketplace-opportunity-intelligence/0.1 (research; contact via repo issues)"
+limits:
+  max_requests_per_run: 6000
+  max_runtime_minutes: 120    # collector stops gracefully (status=partial) and can resume
+  max_db_mb: 900              # audit FAILS above this; persist refuses above 1900
+  detail_scan_top_n: 300      # weekly: actors enriched via actor-get
+  detail_scan_new_per_day: 50
+  missing_check_per_day: 50
+collection:
+  # Extra passes with different sort orders, unioned + de-duplicated, in case the
+  # API caps deep offsets. Sort values are UNVERIFIED until first live run.
+  extra_sorts: ["popularity", "newest", "lastUpdate"]
+  min_coverage_for_removal: 0.98   # only mark actors removed if >=98% of API total was seen
+  store_raw_payload: true
+analysis:
+  usage_change_min_abs_users_7d: 20
+  usage_change_pct: 0.5
+  rating_change_abs: 0.3
+  min_runs_for_failure_rate: 200
+  failure_rate_high: 0.15
+  stale_days: 180
+  min_reviews_for_rating: 5
+  low_rating: 3.5
+  min_users_30d_candidate: 50
+  competitor_similarity: 0.5
+scoring:
+  min_known_weight_fraction: 0.35   # auto-derivable dims are at most ~50% of total weight
+  investigate_threshold: 0.60
+  min_demand_for_investigate: 0.35
+  demand_users_30d_full_score: 5000
+  recurring_runs_per_user_full_score: 30
+  competitor_cap: 25
+  # weights; dimensions with unknown values are excluded, never scored positive
+  weights:
+    demand_evidence: 3
+    demand_growth: 2
+    recurring_usage: 2
+    customer_dissatisfaction: 2
+    reliability_weakness: 2
+    maintenance_weakness: 1
+    competition_favourability: 2
+    pricing_attractiveness: 1
+    technical_feasibility: 1
+    infrastructure_requirements: 1
+    ai_replacement_resistance: 3
+    differentiation: 2
+    retention_potential: 1
+    compliance_favourability: 3
+    maintenance_burden: 1
