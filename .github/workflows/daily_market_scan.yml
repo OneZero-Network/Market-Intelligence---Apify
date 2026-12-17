@@ -1,0 +1,21 @@
+name: daily_market_scan
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * *'
+concurrency:
+  group: mio-data          # ALL workflows share one group: no overlapping writers to the durable store
+  cancel-in-progress: false
+permissions:
+  contents: write
+  issues: write
+jobs:
+  go:
+    uses: ./.github/workflows/_pipeline.yml
+    secrets: inherit
+    with:
+      title: "daily_market_scan"
+      command: "python -m mio daily"
+      allow_empty_store: false
+      snapshot_month: false
+      timeout_minutes: 150

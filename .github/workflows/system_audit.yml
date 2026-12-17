@@ -1,0 +1,21 @@
+name: system_audit
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7 6 * * 1'
+concurrency:
+  group: mio-data          # ALL workflows share one group: no overlapping writers to the durable store
+  cancel-in-progress: false
+permissions:
+  contents: write
+  issues: write
+jobs:
+  go:
+    uses: ./.github/workflows/_pipeline.yml
+    secrets: inherit
+    with:
+      title: "system_audit"
+      command: "python -m mio audit"
+      allow_empty_store: false
+      snapshot_month: false
+      timeout_minutes: 30

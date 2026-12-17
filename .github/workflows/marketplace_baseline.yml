@@ -1,0 +1,20 @@
+name: marketplace_baseline
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: mio-data          # ALL workflows share one group: no overlapping writers to the durable store
+  cancel-in-progress: false
+permissions:
+  contents: write
+  issues: write
+jobs:
+  go:
+    uses: ./.github/workflows/_pipeline.yml
+    secrets: inherit
+    with:
+      title: "marketplace_baseline"
+      command: "python -m mio baseline --fresh"
+      allow_empty_store: true
+      snapshot_month: false
+      timeout_minutes: 170

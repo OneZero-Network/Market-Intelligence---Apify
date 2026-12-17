@@ -1,0 +1,21 @@
+name: weekly_deep_scan
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 4 * * 0'
+concurrency:
+  group: mio-data          # ALL workflows share one group: no overlapping writers to the durable store
+  cancel-in-progress: false
+permissions:
+  contents: write
+  issues: write
+jobs:
+  go:
+    uses: ./.github/workflows/_pipeline.yml
+    secrets: inherit
+    with:
+      title: "weekly_deep_scan"
+      command: "python -m mio weekly"
+      allow_empty_store: false
+      snapshot_month: false
+      timeout_minutes: 150

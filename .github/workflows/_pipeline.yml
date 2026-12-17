@@ -1,0 +1,72 @@
+# Reusable pipeline: restore durable DB -> run command -> ALWAYS persist -> publish reports -> notify on failure.
+# NOTE: action refs are pinned to exact release tags. Before production, replace each with the full commit SHA
+# (see docs/DESIGN.md "Known limitations") - SHAs could not be verified offline when this was authored.
+name: _pipeline
+on:
+  workflow_call:
+    inputs:
+      command: {required: true, type: string}
+      allow_empty_store: {required: false, type: boolean, default: false}
+      snapshot_month: {required: false, type: boolean, default: false}
+      timeout_minutes: {required: false, type: number, default: 150}
+      title: {required: true, type: string}
+
+permissions:
+  contents: write   # releases (durable store) + report commits
+  issues: write     # failure notification
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}   # optional; public store endpoints work without it
+      PYTHONUNBUFFERED: "1"
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-python@v5.3.0
+        with:
+          python-version: "3.12.8"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Restore durable store
+        id: restore
+        run: |
+          if [ "${{ inputs.allow_empty_store }}" = "true" ]; then FLAG="--allow-empty"; else FLAG=""; fi
+          python -m mio storage restore $FLAG
+      - name: Run
+        id: main
+        run: ${{ inputs.command }}
+      - name: Persist durable store (also after failure/timeout, only if restore succeeded)
+        if: always() && steps.restore.outcome == 'success'
+        run: |
+          if [ "${{ inputs.snapshot_month }}" = "true" ]; then M="--snapshot-month $(date -u +%Y-%m)"; else M=""; fi
+          python -m mio storage persist $M
+      - name: Upload reports as convenience artifact (NOT the system of record)
+        if: always()
+        uses: actions/upload-artifact@v4.4.3
+        with:
+          name: reports-${{ github.run_id }}
+          path: |
+            reports
+            audit
+            exports
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Commit small reports to Git (never the database)
+        if: always() && steps.restore.outcome == 'success'
+        run: |
+          git config user.name "mio-bot"; git config user.email "mio-bot@users.noreply.github.com"
+          git add reports exports audit
+          if git diff --cached --quiet; then echo "nothing to commit"; exit 0; fi
+          git commit -m "${{ inputs.title }}: ${{ github.run_id }} [skip ci]"
+          for i in 1 2 3; do git pull --rebase origin ${{ github.ref_name }} && git push origin HEAD:${{ github.ref_name }} && exit 0; sleep 5; done
+          exit 1
+      - name: Notify on failure (opens a GitHub issue -> email to watchers)
+        if: failure()
+        run: |
+          gh issue create --title "FAILED: ${{ inputs.title }} (run ${{ github.run_id }})" \
+            --body "Workflow failed or was partial. Logs: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Partial scans resume automatically on the next run."

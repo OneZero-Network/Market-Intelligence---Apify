@@ -1,0 +1,21 @@
+name: monthly_market_audit
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '11 5 1 * *'
+concurrency:
+  group: mio-data          # ALL workflows share one group: no overlapping writers to the durable store
+  cancel-in-progress: false
+permissions:
+  contents: write
+  issues: write
+jobs:
+  go:
+    uses: ./.github/workflows/_pipeline.yml
+    secrets: inherit
+    with:
+      title: "monthly_market_audit"
+      command: "python -m mio monthly"
+      allow_empty_store: false
+      snapshot_month: true
+      timeout_minutes: 60
