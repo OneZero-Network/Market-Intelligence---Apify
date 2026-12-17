@@ -1,0 +1,47 @@
+name: Buyer Demand Pilot
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Candidate collection cap (100 first; 500 only after review)'
+        type: choice
+        options: ['100', '500']
+        default: '100'
+      days:
+        description: 'Lookback in days (30 or 90)'
+        type: choice
+        options: ['30', '90']
+        default: '90'
+permissions:
+  contents: read
+concurrency:
+  group: buyer-pilot
+  cancel-in-progress: false
+jobs:
+  pilot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: src
+      BUYER_LIMIT: ${{ inputs.limit }}
+      BUYER_DAYS: ${{ inputs.days }}
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b
+        with:
+          python-version: '3.12.8'
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - name: Test buyer pilot
+        run: python -m pytest -q tests/test_buyer_pilot.py
+      - name: Collect and analyse permitted buyer candidates
+        run: python -m mio.buyer --limit "$BUYER_LIMIT" --days "$BUYER_DAYS" --out buyer_reports
+      - name: Upload buyer evidence bundle
+        if: always()
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882
+        with:
+          name: buyer-reports-${{ github.run_id }}
+          path: buyer_reports/
+          retention-days: 14
+          if-no-files-found: error

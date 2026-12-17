@@ -1,0 +1,2 @@
+# Preserve the verified byte-level checksum of the supplied supply snapshot.
+buyer_inputs/supply_snapshot.csv -text

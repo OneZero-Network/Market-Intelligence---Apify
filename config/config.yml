@@ -10,7 +10,7 @@ api:
 limits:
   max_requests_per_run: 6000
   max_runtime_minutes: 120    # collector stops gracefully (status=partial) and can resume
-  max_db_mb: 2000             # stop collection before next page; migration is bounded too
+  max_db_mb: 900              # stop collection before next page; migration is bounded too
   detail_scan_top_n: 300      # weekly: actors enriched via actor-get
   detail_scan_new_per_day: 50
   missing_check_per_day: 50

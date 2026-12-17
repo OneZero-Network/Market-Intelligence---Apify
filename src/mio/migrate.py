@@ -1,6 +1,4 @@
-"""Offline, additive normalization recovery. Retain v1 rows and mapping to v2.
-
-The raw payload is moved (not copied) to the v2 row, so it is stored only once."""
+"""Offline, additive normalization recovery. Retain v1 raw rows and mapping to v2."""
 import json
 import zlib
 from .normalize import normalize_store_item, validate_store_item, content_hash, NORMALIZER_VERSION
@@ -17,8 +15,7 @@ def reprocess(conn, cfg):
         if not rows:
             break
         if size_mb(conn) >= cfg['limits']['max_db_mb']:
-            raise RuntimeError(f"database budget reached ({size_mb(conn):.0f} MB, limit {cfg['limits']['max_db_mb']} MB, {stats['migrated']} rows migrated); "
-                               'migration incomplete, do not discard original baseline')
+            raise RuntimeError('database budget reached; migration incomplete, do not discard original baseline')
         for r in rows:
             last = r['snapshot_id']
             if conn.execute('SELECT 1 FROM snapshot_migrations WHERE old_id=?', (last,)).fetchone():
@@ -41,11 +38,7 @@ def reprocess(conn, cfg):
                          (r['actor_id'],r['run_id'],r['collected_at'],r['source_url'],h,r['raw_zlib'],r['raw_sha256'],NORMALIZER_VERSION,*norm.values()))
             new = conn.execute('SELECT snapshot_id FROM actor_snapshots WHERE actor_id=? AND content_hash=?', (r['actor_id'],h)).fetchone()[0]
             conn.execute('INSERT INTO snapshot_migrations VALUES(?,?,?)', (last,new,utcnow()))
-            # Release the v1 copy only once the v2 row is confirmed to hold identical bytes.
-            conn.execute('UPDATE actor_snapshots SET raw_zlib=NULL WHERE snapshot_id=? AND EXISTS('
-                         'SELECT 1 FROM actor_snapshots n WHERE n.snapshot_id=? AND n.raw_zlib=actor_snapshots.raw_zlib)', (last,new))
             conn.execute('UPDATE actor_seen SET snapshot_id=? WHERE snapshot_id=?', (new,last))
             stats['migrated'] += 1
         conn.commit()
-    conn.execute('VACUUM')  # reclaim the space left by the moved payloads
     return stats

@@ -1,6 +1,11 @@
-# Marketplace Opportunity Intelligence 0.2.0
+# Marketplace Opportunity Intelligence 0.3.0 — Buyer Demand Pilot
 
-Internal Apify marketplace research tool. This is a **P0 corrective release candidate**, not a commercially validated product. Start with [START_HERE.md](START_HERE.md), especially if you have already collected the December 17 baseline.
+**Current direction:** manually triggered buyer-request pilot. Start with [START_HERE.md](START_HERE.md). The buyer workflow uses a supplied historical snapshot, not the live seller database; no seller scans or scheduled jobs are needed. See [docs/BUYER_PILOT.md](docs/BUYER_PILOT.md).
+
+## Archived seller-pipeline instructions (v0.2.0)
+
+
+Internal Apify marketplace research tool. This is a **P0 corrective release candidate**, not a commercially validated product. Start with [LEGACY_START_HERE.md](LEGACY_START_HERE.md), especially if you have already collected the December 17 baseline.
 
 ## What it does
 

@@ -1,0 +1,11 @@
+{
+  "source_artifact": "reports-50040148212.zip",
+  "source_entry": "exports/opportunity_scores_latest.csv",
+  "source_sha256": "9c0b818099cbbe5a17ffbc4b45774f7e85dcaf3c073245b59db971f5854d6bda",
+  "snapshot_sha256": "949ad2eed37d9406ea61ceab42d8f130d51425424f875b46ba30ff72fa0898a7",
+  "rows": 1827,
+  "baseline_run_ids": [
+    "20261217T091335Z-baseline-d7e8d8"
+  ],
+  "limitations": "Only the 1,827 usage-filtered candidates, not all 144,676 Actors. Legacy baseline not production certified. Usage is not paid demand; titles are not functional equivalence."
+}

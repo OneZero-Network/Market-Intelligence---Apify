@@ -1,40 +1,42 @@
-# Start here — upgrade the existing GitHub repository
+# Start here — v0.3.0 Buyer Demand Pilot
 
-## Important: keep the December 17 baseline
+This is an update of the supplied `Market-Intelligence---Apify-main` repository (source ZIP commit `8e0921f055328f6f55110a84bd11b329321caafb`). It is an internal evidence-collection experiment, NOT a proven business.
 
-Do **not** delete the existing repository, `data-store` release, tag, `mio.sqlite.gz` or `mio.sqlite.gz.sha256`. The uploaded source ZIP did not contain the live SQLite database; this update cannot reconstruct it from the report CSV. The new migration uses the database stored in your current GitHub Releases.
+## Run on GitHub (one workflow only)
 
-1. In your existing GitHub repository, open **Actions**. Cancel or let finish any old active scans. Disable any scheduled workflows while updating. In **Releases → data-store**, download `mio.sqlite.gz` and `mio.sqlite.gz.sha256` to your own computer as a separate backup. Do not upload that large database into the repository. Retain the original ZIP too.
-2. Extract the new ZIP. It contains a folder named `marketplace-opportunity-intelligence`. Copy its **contents**, including the hidden `.github` folder, into a local clone of your existing repository. Use GitHub Desktop or Git CLI to commit the changed files to the default branch (usually `main`). Do not replace the `.git` folder. Remove old generated files `audit/latest_audit.md` and `audit/manual_verification_sample.csv` if they still exist; keep any separately completed human verification records in a safe location. Old committed reports are historical only; this package stops committing generated CSVs and reports. Do not copy or commit local `data/`, API tokens or secrets.
-3. Go to **Actions → tests → Run workflow** (or check the push-triggered tests). Wait for the workflow to complete. If it fails, stop and inspect logs.
-4. **Actions → baseline_recovery → Run workflow**. This is the first data workflow to run on the updated repository. It restores your existing database, adds schema v2 tables, reprocesses retained raw payloads, regenerates scores and reports, and creates an audit sample. It does not call Apify. A failed recovery is not promoted to the durable release. If the original retained database plus new snapshots exceeds the 900 MB configured limit, recovery stops rather than discarding data. Do not raise the limit blindly; preserve the original backup and review storage requirements.
-5. Download the `reports-<run ID>` artifact. Inspect `audit/latest_audit.md` and `exports/research_queue.csv`. The original baseline will be labelled `legacy_unverified` because v1 did not persist origin metadata. Automated integrity PASS is not production acceptance. Look for an audited run ID and the real Actor count, not 35 Widget test records.
-6. **Actions → live_sample_recheck → Run workflow**. This re-fetches up to 50 original IDs and reports per-field equality, differences or missing fields. It does not publish a changed DB. Differences may be genuine changes since the baseline; not automatically defects. The API recheck is not a human audit. Independently compare the 50 listings in `manual_verification_sample.csv`, record reviewer/time/source, and preserve your completed CSV. Do not mark unreviewed fields as verified.
-7. **Actions → daily_market_scan → Run workflow**. Despite its legacy workflow name this now performs bounded targeted detail enrichment (50 Actors), not a full scan. Inspect `reports/enrichment/`, `exports/opportunity_scores_latest.csv`, `exports/research_queue.csv`, and `exports/competitor_candidates.csv`. `weekly_deep_scan` is a larger (300 Actor) enrichment; run only after the pilot succeeds.
-8. Do not activate automatic scans until you have reviewed the outputs and costs. Scheduled jobs have a gate: only set the repository variable `MIO_ENABLE_SCHEDULES` to the exact string `true` in **Settings → Secrets and variables → Actions → Variables** when you approve. Do not use a secret for this variable. Manual dispatches remain available. If old workflows were disabled in the UI, re-enable only the ones you want after review.
+1. Make a backup of your repository and existing `data-store` GitHub Release. **Do not delete the release or its database/checksums.** The buyer pilot does not restore, modify or publish that database.
+2. Extract the replacement ZIP. Copy the contents of `Market-Intelligence---Apify-main/` into your existing local repository (not into a nested directory). Include hidden `.github/` and `.gitattributes`. Use Git/GitHub Desktop to commit and push to the default branch. Do not copy a new `.git` folder or delete the existing one.
+3. Check that `.github/workflows/buyer_pilot.yml`, `src/mio/buyer.py`, `tests/test_buyer_pilot.py`, and `buyer_inputs/` are present on GitHub. The old seller collection cron triggers have been removed in this package; ensure the old versions of the YAML files really were replaced on the default branch. Cancel any already queued seller scans. The legacy tests are now manual, too.
+4. GitHub > Actions > **Buyer Demand Pilot** > Run workflow. Select default branch, `limit=100`, `days=90`. Click Run workflow. No APIFY_TOKEN, PAT, paid API or Hetzner needed. GitHub Actions must be enabled and your free minutes/storage allowance must be available.
+5. Open the completed run, scroll down to Artifacts, and download **buyer-reports-<run_id>** ZIP. Send that ZIP to the analyst. If the workflow is red, still download the artifact and send it with logs: partial/no-data runs deliberately exit nonzero. Artifacts expire after 14 days.
+6. Do NOT run baseline_recovery, marketplace_baseline, weekly_market_discovery, or any old data-store workflow for this experiment. Do not run the 500 option until reviewing the 100 result.
 
-## Workflow choices
+## What the pilot actually collects
 
-| Workflow | Purpose | Initial operation |
-|---|---|---|
-| tests | Local fixture tests in CI, no release access | First |
-| baseline_recovery | Offline migration from existing Release database | Second |
-| live_sample_recheck | Read-only 50-ID live comparison | Third |
-| daily_market_scan | Targeted enrichment up to 50 Actors | Fourth |
-| weekly_deep_scan | Targeted enrichment up to 300 Actors | After pilot |
-| weekly_market_discovery | Full-market discovery | After approval |
-| marketplace_baseline | Full scan or first-time initialization | **Do not run first on existing data** |
-| system_audit | Automated integrity, no database publication | On demand |
-| monthly_market_audit | Monthly report and archive | After approval |
+Five public issue searches on GitHub's REST Search API and five Ask HN searches on the documented Algolia HN Search API. Each requests 10 or 50 hits (one page). GitHub searches use open public issues updated within the lookback; HN uses story creation dates. Maximum 100 or 500 returned candidates before duplicates, validation and manual import. This is NOT complete coverage of buyer demand. Search results may contain many non-buyers. Some queries can return fewer or zero results, or be rate-limited. No pagination beyond first page; no retry loops or paid calls. The manifest records every query and errors. No credentials or profile endpoints, no contact list, no outreach, no raw full body saved. Short evidence excerpts are best-effort redacted; review before sharing. Keep the repository and artifacts private if needed.
 
-## Recovery and rollback
+Sources: https://docs.github.com/en/rest/search/search#search-issues-and-pull-requests ; https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests ; https://hn.algolia.com/api ; https://apify.com/ideas/how-it-works . Review applicable source terms and use only permitted public research. Apify Ideas, Upwork, Reddit, Algora, n8n and other sites are not automatically collected in this version. Optional manual public requests can be imported into `buyer_inputs/manual_requests.csv` (see docs/BUYER_PILOT.md).
 
-Keep your manually downloaded backup. Current and previous compressed database generations are checksum-verified. The release also keeps a separately staged pair. GitHub asset promotion is not atomic across two files: a failed promotion must be investigated, not silently accepted. Restore normally fails if current checksums disagree. A technical operator can restore the previous generation to a clean data directory with `python -m mio storage restore --previous` (with `PYTHONPATH=src`, authenticated `gh` and `GH_REPO` set). Inspect the DB before intentionally promoting it; it can be older than current data. Never use `--allow-empty` to bypass a broken restore. For rollback of code, revert the code commit and restore the **matching v1 database backup** if needed, rather than allowing v1 to write into the migrated data.
+## Why no new seller scan?
 
-## Send back these files after the pilot
+`buyer_inputs/supply_snapshot.csv` is a field-reduced copy of the actual 1,827-row opportunity export in `reports-50040148212.zip`, not the stale repository CSV and not the full 144,676-Actor baseline. The provenance JSON records the source and checksum. The snapshot's bytes are pinned; Git must not rewrite line endings. Title/slug matches are only research leads, not verified competitor equivalence. No-match is NOT a market gap. Existing usage counts are not paying-customer counts.
 
-- The entire `reports-<run ID>.zip` artifact from baseline_recovery and daily_market_scan.
-- The entire artifact from live_sample_recheck.
-- Any failed workflow logs.
+## Output artifact (send ALL seven files)
 
-No need to buy Hetzner or add paid services. A research queue is not a product approval. If all candidates are Hold, that is an acceptable outcome until the evidence improves.
+- `buyer_requirements.csv`: retained unverified candidates with URL, excerpt, claim, date and task labels.
+- `buyer_demand_clusters.csv`: recurring task group counts, not independent buyers or paid demand.
+- `demand_supply_gap.csv`: up to five indicative Apify matches per retained candidate; no-match explicitly uncertain.
+- `rejected_opportunities.csv`: excluded and probable duplicate rows (for false-negative review).
+- `commercial_opportunities.md`: summary and source-linked review priorities, not a build recommendation.
+- `buyer_audit_sample.csv`: up to 30 stratified retained/excluded candidates, human fields blank.
+- `buyer_run_manifest.json`: query results, failures, provenance, structural checks, run ID and commit.
+
+If a fatal snapshot check fails, artifact may contain `fatal_error.txt` instead. No output is committed to Git or published to releases. Download artifacts for independent analysis.
+
+## Decision gate
+
+The code intentionally cannot approve any opportunity or verify a payment. A stated budget, bounty, feature request, low rating, repeated keyword or absence of an Apify listing cannot justify building. Independent analysis must reopen sources, verify buyer status, budget, recurrence, alternatives including native AI, access rights, delivery cost and real paid commitment. If no evidence supports a narrow reusable task, freeze the experiment.
+
+## Test status at packaging
+
+14 new buyer-pilot tests + 27 legacy non-storage tests passed (41 total). The legacy storage suite emitted three completed tests and timed out on its final test; complete storage certification is NOT claimed. This workflow does not use that storage subsystem. Live APIs and GitHub execution were not tested end-to-end here. See docs/BUYER_PILOT.md.
